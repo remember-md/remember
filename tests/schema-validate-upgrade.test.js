@@ -306,3 +306,41 @@ test('validateAndUpgrade: unknown kind produces a soft warning, changed/validity
 
   fs.rmSync(brain, { recursive: true, force: true });
 });
+
+test('parseFmMeta: parses a YAML block-sequence list', () => {
+  const fm = 'type: ai-l10\ntags:\n  - meeting\n  - impact3\ncreated: 2026-06-09';
+  const meta = schema.parseFmMeta(fm);
+  assert.deepEqual(meta.tags, ['meeting', 'impact3']);
+  assert.equal(meta.type, 'ai-l10');
+  assert.equal(meta.created, '2026-06-09');
+});
+
+test('validateAndUpgrade rewrites a meeting file with BLOCK-list tags + misused type (no orphan lines)', () => {
+  const brain = freshBrain();
+  const f = path.join(brain, 'Projects/impact3/Meetings/2026-06-09-l10-block.md');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '---\ntype: ai-l10\ntags:\n  - meeting\n  - impact3\n---\nNotes.\n');
+
+  const result = schema.validateAndUpgrade(f, { brainRoot: brain, today: '2026-06-14' });
+
+  assert.equal(result.changed, true);
+  const after = fs.readFileSync(f, 'utf-8');
+
+  assert.match(after, /type: experience/);
+  assert.match(after, /kind: meeting/);
+  // Both original tags survive, misused type preserved as a tag.
+  assert.match(after, /meeting/);
+  assert.match(after, /impact3/);
+  assert.match(after, /ai-l10/);
+
+  // No orphan continuation line: there must be no dangling block-item left
+  // hanging after the `tags:` line was rewritten. Verify by re-parsing — the
+  // frontmatter must still be structurally valid and tags fully recovered.
+  const fmText = after.match(/^---\r?\n([\s\S]*?)\r?\n---/)[1];
+  const reparsed = schema.parseFmMeta(fmText);
+  assert.deepEqual(reparsed.tags, ['meeting', 'impact3', 'ai-l10']);
+  assert.equal(reparsed.type, 'experience');
+  assert.equal(reparsed.kind, 'meeting');
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});

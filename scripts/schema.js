@@ -306,50 +306,118 @@ function formatValue(v) {
 
 /**
  * Minimal frontmatter scalar + list parser for the fields normalizeType needs.
- * Handles: scalar strings, YAML flow sequences ([a, b, c]).
+ * Handles:
+ *   - scalar strings (`key: value`)
+ *   - YAML flow sequences (`key: [a, b, c]`)
+ *   - YAML block sequences:
+ *       key:
+ *         - a
+ *         - b
+ * A block sequence is detected when a key has an EMPTY inline value and the
+ * following line(s) are indented `- item` entries. Block items are collected
+ * until a non-item line (next key, blank, or dedent) is reached.
  */
 function parseFmMeta(fmText) {
   const meta = {};
-  for (const line of fmText.split(/\r?\n/)) {
-    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)/);
+  const lines = fmText.split(/\r?\n/);
+  const stripQuotes = s => s.trim().replace(/^["']|["']$/g, '');
+
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$/);
     if (!m) continue;
     const key = m[1];
     const raw = m[2].trim();
-    if (raw.startsWith('[') && raw.endsWith(']')) {
-      // Parse YAML flow sequence: ["a","b"] or [a, b]
+
+    if (raw === '') {
+      // Possible block sequence — peek at following indented `- item` lines.
+      const items = [];
+      let j = i + 1;
+      while (j < lines.length && /^\s+-\s+/.test(lines[j])) {
+        items.push(stripQuotes(lines[j].replace(/^\s+-\s+/, '')));
+        j++;
+      }
+      if (items.length) {
+        meta[key] = items;
+        i = j - 1; // skip consumed item lines
+      } else {
+        meta[key] = '';
+      }
+    } else if (raw.startsWith('[') && raw.endsWith(']')) {
+      // Flow sequence: ["a","b"] or [a, b]
       const inner = raw.slice(1, -1).trim();
-      meta[key] = inner ? inner.split(',').map(s => s.trim().replace(/^["']|["']$/g, '')) : [];
+      meta[key] = inner ? inner.split(',').map(stripQuotes) : [];
     } else {
-      meta[key] = raw.replace(/^["']|["']$/g, '');
+      meta[key] = stripQuotes(raw);
     }
   }
   return meta;
 }
 
 /**
+ * Render a list value as YAML, preserving the source style.
+ *   - 'block' → multi-line `key:\n  - a\n  - b`
+ *   - 'flow'  → inline `key: [a, b]`
+ * Scalars are rendered inline via formatValue regardless of style.
+ */
+function renderFmField(key, value, style) {
+  if (Array.isArray(value)) {
+    if (style === 'block') {
+      if (!value.length) return `${key}: []`;
+      return `${key}:\n${value.map(item => `  - ${formatValue(item)}`).join('\n')}`;
+    }
+    return `${key}: ${formatValue(value)}`; // flow (formatValue → JSON array)
+  }
+  return `${key}: ${formatValue(value)}`;
+}
+
+/**
  * Overwrite specific frontmatter field values in-place. Unlike
  * applyMissingFrontmatterFields, this replaces existing lines.
  * Fields not present in the frontmatter are added; fields that ARE present
- * have their value replaced. Returns the modified text.
+ * have their value (including any YAML block-sequence continuation lines)
+ * replaced. The original list STYLE (block vs flow) is preserved so a backfill
+ * of block-list files does not churn every file into flow style.
  */
 function replaceFrontmatterFields(text, overrides) {
   const { frontmatter, body, hadFrontmatter } = splitFrontmatter(text);
   if (!hadFrontmatter && !Object.keys(overrides).length) return text;
 
-  let fm = frontmatter;
-  const toAdd = [];
+  const lines = frontmatter.split(/\r?\n/);
+  const out = [];
+  const remaining = new Map(Object.entries(overrides));
 
-  for (const [k, v] of Object.entries(overrides)) {
-    const formatted = formatValue(v);
-    const re = new RegExp(`^(${k}\\s*:)\\s*.+$`, 'm');
-    if (re.test(fm)) {
-      fm = fm.replace(re, `$1 ${formatted}`);
-    } else {
-      toAdd.push(`${k}: ${formatted}`);
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$/);
+    if (!m || !remaining.has(m[1])) {
+      out.push(lines[i]);
+      continue;
     }
+
+    const key = m[1];
+    const inlineRaw = m[2].trim();
+    const value = remaining.get(key);
+    remaining.delete(key);
+
+    // Detect the original style and consume any block-sequence continuation
+    // lines so no orphan `  - item` remains behind.
+    let style = 'flow';
+    if (inlineRaw === '') {
+      let j = i + 1;
+      const sawBlockItems = j < lines.length && /^\s+-\s+/.test(lines[j]);
+      while (j < lines.length && /^\s+-\s+/.test(lines[j])) j++;
+      if (sawBlockItems) style = 'block';
+      i = j - 1; // skip consumed continuation lines
+    }
+
+    out.push(renderFmField(key, value, style));
   }
 
-  const newFm = toAdd.length ? `---\n${fm}\n${toAdd.join('\n')}\n---\n` : `---\n${fm}\n---\n`;
+  // Keys not already present get appended (default flow style for lists).
+  for (const [k, v] of remaining) {
+    out.push(renderFmField(k, v, 'flow'));
+  }
+
+  const newFm = `---\n${out.join('\n')}\n---\n`;
   return newFm + body;
 }
 
@@ -516,6 +584,7 @@ module.exports = {
   validateFrontmatter,
   inferExpectedSchema,
   normalizeType,
+  parseFmMeta,
   validateAndUpgrade,
 };
 
