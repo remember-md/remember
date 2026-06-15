@@ -230,4 +230,6 @@ The output is JSON: `{changed, addedFields, addedSections, warnings}`.
 - If `warnings` contains items (e.g. *"confidence defaulted to 0.5 — review"*), surface them in your final response so the user can refine the value.
 - If `changed: false` and no warnings, your write was already complete — nothing else to do.
 
+**type/kind normalization:** `validateAndUpgrade` also normalises a misused `type:`. If a meeting subtype (e.g. `ai-l10`) was written as the `type:` value, the validator moves it into `tags`, sets `kind: meeting`, and re-derives `type: experience`. If this normalisation fires (`changed: true`), mention it in the confirmation so the user is aware the frontmatter was corrected. Aim to emit `type: experience` + `kind: meeting` + subtype-in-tags from the first write so this path is never needed.
+
 Aim to emit complete frontmatter on first write so the validator is a no-op. Skip validation for files outside the brain (Inbox/, Tasks/, Archive/, Templates/) — the validator returns passthrough anyway, but you can save the call.

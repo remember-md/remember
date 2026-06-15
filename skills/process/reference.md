@@ -244,6 +244,31 @@ type: experience
 - See [[Notes/{related-note}]]
 ```
 
+### New Meeting Note
+```markdown
+---
+created: {SESSION_DATE}
+updated: {SESSION_DATE}
+tags: [meeting, {project}, {subtype}]
+type: experience
+kind: meeting
+related: ["[[Projects/{project}/{project}|{Project Title}]]"]
+source: Journal/{SESSION_DATE}.md
+---
+
+# {Meeting Title}
+
+## Context
+
+## Summary
+
+## Decisions
+
+## Follow-ups
+```
+
+**Meeting frontmatter rule:** `type: experience`, `kind: meeting`. The meeting subtype (e.g. `ai-l10`, `all-team-meeting`) is a TAG, never the `type:` value. `type:` is reserved for the epistemic enum (world-fact | belief | observation | experience).
+
 ---
 
 ## Date Rules (Critical!)
