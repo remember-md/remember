@@ -19,6 +19,18 @@ const FRESHNESS = Object.freeze({
   CONTRADICTED: 'contradicted',
 });
 
+const KINDS = Object.freeze({
+  MEETING: 'meeting',
+  DECISION: 'decision',
+  NOTE: 'note',
+  LOG: 'log',
+  SOP: 'sop',
+  SPEC: 'spec',
+  REFERENCE: 'reference',
+});
+
+const VALID_KINDS = new Set(Object.values(KINDS));
+
 const DEFAULT_THRESHOLDS = Object.freeze({
   promotion_confidence: 0.85,
   promotion_sources: 5,
@@ -202,17 +214,32 @@ function inferExpectedSchema(filepath, { brainRoot } = {}) {
         },
       };
     }
-    // Projects/<x>/decisions/*.md or meetings/*.md → world-fact
-    if (subPath.startsWith(`decisions${path.sep}`) || subPath.startsWith(`meetings${path.sep}`)) {
+    const subLower = subPath.toLowerCase();
+    // Projects/<x>/decisions/*.md → world-fact, kind=decision
+    if (subLower.startsWith(`decisions${path.sep}`)) {
       return {
         kind: 'l2-typed',
         defaultType: TYPES.WORLD_FACT,
         requiredFields: ['type', 'freshness', 'sources_count'],
-        defaults: {
-          type: TYPES.WORLD_FACT,
-          freshness: FRESHNESS.STABLE,
-          sources_count: 1,
-        },
+        defaults: { type: TYPES.WORLD_FACT, kind: KINDS.DECISION, freshness: FRESHNESS.STABLE, sources_count: 1 },
+      };
+    }
+    // Projects/<x>/Meetings/*.md → experience, kind=meeting (dated events)
+    if (subLower.startsWith(`meetings${path.sep}`)) {
+      return {
+        kind: 'l2-typed',
+        defaultType: TYPES.EXPERIENCE,
+        requiredFields: ['type'],
+        defaults: { type: TYPES.EXPERIENCE, kind: KINDS.MEETING },
+      };
+    }
+    // Projects/<x>/notes/*.md → world-fact, kind=note
+    if (subLower.startsWith(`notes${path.sep}`)) {
+      return {
+        kind: 'l2-typed',
+        defaultType: TYPES.WORLD_FACT,
+        requiredFields: ['type', 'freshness', 'sources_count'],
+        defaults: { type: TYPES.WORLD_FACT, kind: KINDS.NOTE, freshness: FRESHNESS.STABLE, sources_count: 1 },
       };
     }
     // Other Project sub-files: passthrough
@@ -378,6 +405,8 @@ function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
 module.exports = {
   TYPES,
   FRESHNESS,
+  KINDS,
+  VALID_KINDS,
   DEFAULT_THRESHOLDS,
   BOOTSTRAP_THRESHOLDS,
   PERSONA_SECTIONS,

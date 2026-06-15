@@ -178,3 +178,28 @@ test('detectType: bare "is" no longer triggers observation', () => {
     schema.TYPES.WORLD_FACT,
   );
 });
+
+test('KINDS exposes the structural document kinds', () => {
+  assert.deepEqual(
+    new Set(Object.values(schema.KINDS)),
+    new Set(['meeting', 'decision', 'note', 'log', 'sop', 'spec', 'reference']),
+  );
+});
+
+test('inferExpectedSchema: Meetings/ is an experience with kind=meeting', () => {
+  const exp = schema.inferExpectedSchema(
+    '/brain/Projects/impact3/Meetings/2026-06-09-tech-ai-l10.md',
+    { brainRoot: '/brain' },
+  );
+  assert.equal(exp.defaultType, schema.TYPES.EXPERIENCE);
+  assert.equal(exp.defaults.kind, schema.KINDS.MEETING);
+});
+
+test('inferExpectedSchema: decisions/ is a world-fact with kind=decision', () => {
+  const exp = schema.inferExpectedSchema(
+    '/brain/Projects/impact3/decisions/2026-06-09-web-stack.md',
+    { brainRoot: '/brain' },
+  );
+  assert.equal(exp.defaultType, schema.TYPES.WORLD_FACT);
+  assert.equal(exp.defaults.kind, schema.KINDS.DECISION);
+});
