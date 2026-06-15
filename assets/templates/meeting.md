@@ -1,14 +1,14 @@
 ---
-created: {{DATE}}
-updated: {{DATE}}
-tags: [meeting, {{PROJECT}}, {{SUBTYPE}}]
+created: {{date}}
+updated: {{date}}
+tags: [meeting, {{project}}, {{subtype}}]
 type: experience
 kind: meeting
-related: ["[[Projects/{{PROJECT}}/{{PROJECT}}|{{PROJECT_TITLE}}]]"]
-source: {{SOURCE}}
+related: ["[[Projects/{{project}}/{{project}}|{{Project Title}}]]"]
+source: {{source}}
 ---
 
-# {{TITLE}}
+# {{Meeting Title}}
 
 ## Context
 
