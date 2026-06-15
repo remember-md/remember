@@ -304,6 +304,55 @@ function formatValue(v) {
   return String(v);
 }
 
+/**
+ * Minimal frontmatter scalar + list parser for the fields normalizeType needs.
+ * Handles: scalar strings, YAML flow sequences ([a, b, c]).
+ */
+function parseFmMeta(fmText) {
+  const meta = {};
+  for (const line of fmText.split(/\r?\n/)) {
+    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)/);
+    if (!m) continue;
+    const key = m[1];
+    const raw = m[2].trim();
+    if (raw.startsWith('[') && raw.endsWith(']')) {
+      // Parse YAML flow sequence: ["a","b"] or [a, b]
+      const inner = raw.slice(1, -1).trim();
+      meta[key] = inner ? inner.split(',').map(s => s.trim().replace(/^["']|["']$/g, '')) : [];
+    } else {
+      meta[key] = raw.replace(/^["']|["']$/g, '');
+    }
+  }
+  return meta;
+}
+
+/**
+ * Overwrite specific frontmatter field values in-place. Unlike
+ * applyMissingFrontmatterFields, this replaces existing lines.
+ * Fields not present in the frontmatter are added; fields that ARE present
+ * have their value replaced. Returns the modified text.
+ */
+function replaceFrontmatterFields(text, overrides) {
+  const { frontmatter, body, hadFrontmatter } = splitFrontmatter(text);
+  if (!hadFrontmatter && !Object.keys(overrides).length) return text;
+
+  let fm = frontmatter;
+  const toAdd = [];
+
+  for (const [k, v] of Object.entries(overrides)) {
+    const formatted = formatValue(v);
+    const re = new RegExp(`^(${k}\\s*:)\\s*.+$`, 'm');
+    if (re.test(fm)) {
+      fm = fm.replace(re, `$1 ${formatted}`);
+    } else {
+      toAdd.push(`${k}: ${formatted}`);
+    }
+  }
+
+  const newFm = toAdd.length ? `---\n${fm}\n${toAdd.join('\n')}\n---\n` : `---\n${fm}\n---\n`;
+  return newFm + body;
+}
+
 function applyMissingFrontmatterFields(text, defaults, today) {
   const { frontmatter, body, hadFrontmatter } = splitFrontmatter(text);
   const existing = parseFmKeys(frontmatter);
@@ -358,6 +407,38 @@ function appendMissingPersonaSections(text, requiredSections) {
   return { text: newText, addedSections: missing };
 }
 
+/**
+ * Fix the `type:` field when it holds a non-epistemic value (e.g. a meeting
+ * subtype like `ai-l10`). The misused value is preserved as a tag (never
+ * lost), the structural `kind` is set from the folder-derived expected schema,
+ * and `type` is re-derived to the folder's default epistemic type.
+ *
+ * @param {object} meta - parsed frontmatter
+ * @param {object} expected - result of inferExpectedSchema()
+ * @returns {{meta: object, changes: string[]}}
+ */
+function normalizeType(meta, expected = {}) {
+  const changes = [];
+  const out = { ...meta };
+
+  if (out.type && !VALID_TYPES.has(out.type)) {
+    const misused = String(out.type);
+    out.tags = Array.isArray(out.tags) ? [...out.tags] : (out.tags ? [out.tags] : []);
+    if (!out.tags.includes(misused)) {
+      out.tags.push(misused);
+      changes.push(`preserved misused type "${misused}" as a tag`);
+    }
+    if (!out.kind && expected.defaults && expected.defaults.kind) {
+      out.kind = expected.defaults.kind;
+      changes.push(`set kind="${out.kind}" from folder`);
+    }
+    out.type = expected.defaultType || TYPES.WORLD_FACT;
+    changes.push(`re-derived type="${out.type}"`);
+  }
+
+  return { meta: out, changes };
+}
+
 function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
   const todayStr = today || new Date().toISOString().slice(0, 10);
   const result = { changed: false, addedFields: [], addedSections: [], warnings: [] };
@@ -375,6 +456,20 @@ function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
   }
 
   if (expected.kind === 'l2-typed') {
+    // Step 1: normalizeType — fix a misused non-epistemic type before adding missing fields.
+    const rawFm = splitFrontmatter(text).frontmatter;
+    const parsedMeta = parseFmMeta(rawFm);
+    const { meta: normalized, changes: normChanges } = normalizeType(parsedMeta, expected);
+    if (normChanges.length > 0) {
+      // Build overrides for fields that normalizeType modified.
+      const overrides = { type: normalized.type };
+      if (normalized.kind !== parsedMeta.kind) overrides.kind = normalized.kind;
+      if (normalized.tags !== parsedMeta.tags) overrides.tags = normalized.tags;
+      text = replaceFrontmatterFields(text, overrides);
+      result.warnings.push(...normChanges);
+    }
+
+    // Step 2: add any still-missing defaults (kind, freshness, sources_count, etc.).
     const upgrade = applyMissingFrontmatterFields(text, expected.defaults, todayStr);
     text = upgrade.text;
     result.addedFields = upgrade.addedFields;
@@ -388,6 +483,12 @@ function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
       text = upgrade2.text;
       result.addedFields.push(...upgrade2.addedFields);
       result.warnings.push(`confidence defaulted to 0.5 — review ${path.relative(brainRoot || '.', filepath)}`);
+    }
+
+    // Step 3: soft-warn on unknown kind (kinds are extensible — no error, no change).
+    const kindMatch = splitFrontmatter(text).frontmatter.match(/^kind:\s*(\S+)/m);
+    if (kindMatch && !VALID_KINDS.has(kindMatch[1])) {
+      result.warnings.push(`unknown kind "${kindMatch[1]}" — not in VALID_KINDS; verify intentional`);
     }
   } else if (expected.kind === 'persona-sections') {
     const upgrade = appendMissingPersonaSections(text, expected.requiredSections);
@@ -414,6 +515,7 @@ module.exports = {
   detectType,
   validateFrontmatter,
   inferExpectedSchema,
+  normalizeType,
   validateAndUpgrade,
 };
 

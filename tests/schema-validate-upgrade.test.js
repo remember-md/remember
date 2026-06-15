@@ -272,3 +272,37 @@ test('validateAndUpgrade: file without frontmatter gets full block', () => {
 
   fs.rmSync(brain, { recursive: true, force: true });
 });
+
+test('validateAndUpgrade rewrites a meeting file with a misused type', () => {
+  const brain = freshBrain();
+  const f = path.join(brain, 'Projects/impact3/Meetings/2026-06-09-l10.md');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '---\ntype: ai-l10\ntags: [meeting, impact3]\n---\n\nNotes.\n');
+
+  const result = schema.validateAndUpgrade(f, { brainRoot: brain, today: '2026-06-14' });
+
+  assert.equal(result.changed, true);
+  const after = fs.readFileSync(f, 'utf-8');
+  assert.match(after, /type: experience/);
+  assert.match(after, /kind: meeting/);
+  assert.match(after, /ai-l10/);
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});
+
+test('validateAndUpgrade: unknown kind produces a soft warning, changed/validity unaffected', () => {
+  const brain = freshBrain();
+  const file = path.join(brain, 'Notes', 'custom-kind.md');
+  writeFile(file, '---\ntype: world-fact\nfreshness: stable\nsources_count: 1\nkind: custom-widget\n---\n\n# Custom\n');
+
+  const result = schema.validateAndUpgrade(file, { brainRoot: brain });
+
+  // The file is already valid — no field additions needed, so changed is false.
+  assert.equal(result.changed, false);
+  assert.ok(result.warnings.some(w => w.includes('custom-widget')));
+  // The kind value is NOT modified.
+  const after = fs.readFileSync(file, 'utf-8');
+  assert.match(after, /kind: custom-widget/);
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});

@@ -212,3 +212,20 @@ test('inferExpectedSchema: notes/ is a world-fact with kind=note', () => {
   assert.equal(exp.defaultType, schema.TYPES.WORLD_FACT);
   assert.equal(exp.defaults.kind, schema.KINDS.NOTE);
 });
+
+test('normalizeType: a misused non-epistemic type is moved to tags + kind, type re-derived', () => {
+  const meta = { type: 'ai-l10', tags: ['meeting', 'impact3'] };
+  const expected = { defaultType: schema.TYPES.EXPERIENCE, defaults: { kind: schema.KINDS.MEETING } };
+  const { meta: out, changes } = schema.normalizeType(meta, expected);
+  assert.equal(out.type, schema.TYPES.EXPERIENCE);
+  assert.equal(out.kind, schema.KINDS.MEETING);
+  assert.ok(out.tags.includes('ai-l10'));
+  assert.ok(changes.length >= 1);
+});
+
+test('normalizeType: a valid epistemic type is left untouched', () => {
+  const meta = { type: 'world-fact', tags: ['x'] };
+  const { meta: out, changes } = schema.normalizeType(meta, { defaultType: schema.TYPES.WORLD_FACT, defaults: {} });
+  assert.equal(out.type, 'world-fact');
+  assert.equal(changes.length, 0);
+});
