@@ -323,6 +323,7 @@ function parseFmMeta(fmText) {
   const stripQuotes = s => s.trim().replace(/^["']|["']$/g, '');
 
   for (let i = 0; i < lines.length; i++) {
+    // keys must match [A-Za-z_][A-Za-z0-9_]* ; the schema uses underscored names (sources_count, last_consolidated), no hyphenated keys
     const m = lines[i].match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$/);
     if (!m) continue;
     const key = m[1];
@@ -357,7 +358,7 @@ function parseFmMeta(fmText) {
  * Render a list value as YAML, preserving the source style.
  *   - 'block' → multi-line `key:\n  - a\n  - b`
  *   - 'flow'  → inline `key: [a, b]`
- * Scalars are rendered inline via formatValue regardless of style.
+ * arrays: style controls block vs flow; scalars: style is ignored
  */
 function renderFmField(key, value, style) {
   if (Array.isArray(value)) {
@@ -532,7 +533,7 @@ function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
       // Build overrides for fields that normalizeType modified.
       const overrides = { type: normalized.type };
       if (normalized.kind !== parsedMeta.kind) overrides.kind = normalized.kind;
-      if (normalized.tags !== parsedMeta.tags) overrides.tags = normalized.tags;
+      if (JSON.stringify(normalized.tags) !== JSON.stringify(parsedMeta.tags)) overrides.tags = normalized.tags;
       text = replaceFrontmatterFields(text, overrides);
       result.warnings.push(...normChanges);
     }
@@ -554,7 +555,7 @@ function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
     }
 
     // Step 3: soft-warn on unknown kind (kinds are extensible — no error, no change).
-    const kindMatch = splitFrontmatter(text).frontmatter.match(/^kind:\s*(\S+)/m);
+    const kindMatch = fm.match(/^kind:\s*(\S+)/m);
     if (kindMatch && !VALID_KINDS.has(kindMatch[1])) {
       result.warnings.push(`unknown kind "${kindMatch[1]}" — not in VALID_KINDS; verify intentional`);
     }
