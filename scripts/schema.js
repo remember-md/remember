@@ -573,7 +573,10 @@ function normalizeType(meta, expected = {}) {
   if (out.type && !VALID_TYPES.has(out.type)) {
     const misused = String(out.type);
     out.tags = Array.isArray(out.tags) ? [...out.tags] : (out.tags ? [out.tags] : []);
-    if (!out.tags.includes(misused)) {
+    // Preserve the misused value as a tag, but case-insensitively dedupe so a
+    // `type: L10` doesn't add a redundant "L10" when "l10" is already a tag.
+    const hasTagCI = out.tags.some((t) => String(t).toLowerCase() === misused.toLowerCase());
+    if (!hasTagCI) {
       out.tags.push(misused);
       changes.push(`preserved misused type "${misused}" as a tag`);
     }

@@ -229,3 +229,20 @@ test('normalizeType: a valid epistemic type is left untouched', () => {
   assert.equal(out.type, 'world-fact');
   assert.equal(changes.length, 0);
 });
+
+test('normalizeType: case-insensitive tag dedup avoids redundant near-duplicates', () => {
+  const meta = { type: 'L10', tags: ['meeting', 'l10', 'impact3'] };
+  const expected = { defaultType: schema.TYPES.EXPERIENCE, defaults: { kind: schema.KINDS.MEETING } };
+  const { meta: out } = schema.normalizeType(meta, expected);
+  assert.equal(out.type, schema.TYPES.EXPERIENCE);
+  assert.equal(out.kind, schema.KINDS.MEETING);
+  // "L10" must NOT be added because "l10" already exists (case-insensitive)
+  assert.deepEqual(out.tags, ['meeting', 'l10', 'impact3']);
+});
+
+test('normalizeType: a genuinely new misused value is still preserved as a tag', () => {
+  const meta = { type: 'all-team-meeting', tags: ['meeting', 'impact3'] };
+  const expected = { defaultType: schema.TYPES.EXPERIENCE, defaults: { kind: schema.KINDS.MEETING } };
+  const { meta: out } = schema.normalizeType(meta, expected);
+  assert.ok(out.tags.includes('all-team-meeting'));
+});
