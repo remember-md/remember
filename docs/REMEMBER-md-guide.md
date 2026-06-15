@@ -223,6 +223,15 @@ Lives at any project root (e.g., `./REMEMBER.md` in your current working directo
 
 **Project sections APPEND to global sections — they don't replace them.**
 
+### How user preferences shape capture (precedence)
+
+The plugin merges three layers per section: **plugin default → brain-root `REMEMBER.md` → project `REMEMBER.md`**.
+- A section with the **same name** as a default APPENDS to it.
+- A section named `## Override: <Name>` REPLACES the default.
+- A section with **no matching default** (e.g. `## Custom Types`) is added as-is.
+
+This is how the brain's *structure and what it saves* flexes per user/team: define `## Capture Rules` (what to always/never save), `## Custom Types` (new doc types → where they route), and `## Routing Overrides`. Project-level rules layer on top of global.
+
 If both files have a `## Capture Rules` section, the content is concatenated. Your global rules still apply, and the project adds specificity on top.
 
 **Example:**
