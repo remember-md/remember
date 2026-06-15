@@ -203,3 +203,12 @@ test('inferExpectedSchema: decisions/ is a world-fact with kind=decision', () =>
   assert.equal(exp.defaultType, schema.TYPES.WORLD_FACT);
   assert.equal(exp.defaults.kind, schema.KINDS.DECISION);
 });
+
+test('inferExpectedSchema: notes/ is a world-fact with kind=note', () => {
+  const exp = schema.inferExpectedSchema(
+    '/brain/Projects/impact3/notes/stratus5-architecture.md',
+    { brainRoot: '/brain' },
+  );
+  assert.equal(exp.defaultType, schema.TYPES.WORLD_FACT);
+  assert.equal(exp.defaults.kind, schema.KINDS.NOTE);
+});

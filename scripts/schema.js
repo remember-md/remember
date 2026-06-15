@@ -23,12 +23,14 @@ const KINDS = Object.freeze({
   MEETING: 'meeting',
   DECISION: 'decision',
   NOTE: 'note',
+  // LOG, SOP, SPEC, REFERENCE are forward-declared for later phases — no inference branch yet.
   LOG: 'log',
   SOP: 'sop',
   SPEC: 'spec',
   REFERENCE: 'reference',
 });
 
+// VALID_KINDS: consumed by the write-time validator in a later task (soft warn on unknown kind; kinds are extensible).
 const VALID_KINDS = new Set(Object.values(KINDS));
 
 const DEFAULT_THRESHOLDS = Object.freeze({
@@ -406,7 +408,6 @@ module.exports = {
   TYPES,
   FRESHNESS,
   KINDS,
-  VALID_KINDS,
   DEFAULT_THRESHOLDS,
   BOOTSTRAP_THRESHOLDS,
   PERSONA_SECTIONS,
