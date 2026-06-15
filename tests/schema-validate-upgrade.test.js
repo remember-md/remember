@@ -344,3 +344,84 @@ test('validateAndUpgrade rewrites a meeting file with BLOCK-list tags + misused 
 
   fs.rmSync(brain, { recursive: true, force: true });
 });
+
+// --- fail-safe on unparseable frontmatter (backfill safety) ---
+
+test('validateAndUpgrade: inline-comment flow-list is left UNCHANGED + warns (fail-safe)', () => {
+  const brain = freshBrain();
+  const f = path.join(brain, 'Projects/impact3/Meetings/commented.md');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const original = '---\ntype: ai-l10\ntags: [meeting, impact3]  # internal note\n---\nNotes.\n';
+  fs.writeFileSync(f, original);
+
+  const result = schema.validateAndUpgrade(f, { brainRoot: brain, today: '2026-06-15' });
+
+  // File must be byte-for-byte untouched (no corruption), and a loud warning raised.
+  assert.equal(result.changed, false);
+  assert.equal(fs.readFileSync(f, 'utf-8'), original);
+  assert.ok(result.warnings.some(w => w.includes('not safely parseable')));
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});
+
+test('validateAndUpgrade: quoted-comma flow-list is left UNCHANGED + warns (fail-safe)', () => {
+  const brain = freshBrain();
+  const f = path.join(brain, 'Projects/impact3/Meetings/quoted-comma.md');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  const original = '---\ntype: ai-l10\ntags: ["a, b", c]\n---\nNotes.\n';
+  fs.writeFileSync(f, original);
+
+  const result = schema.validateAndUpgrade(f, { brainRoot: brain, today: '2026-06-15' });
+
+  assert.equal(result.changed, false);
+  assert.equal(fs.readFileSync(f, 'utf-8'), original);
+  assert.ok(result.warnings.some(w => w.includes('not safely parseable')));
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});
+
+// --- empty frontmatter block ---
+
+test('validateAndUpgrade: empty frontmatter block gets fields added inside it (no orphan ---)', () => {
+  const brain = freshBrain();
+  const f = path.join(brain, 'Notes', 'empty-fm.md');
+  writeFile(f, '---\n---\n\nBody text.\n');
+
+  const result = schema.validateAndUpgrade(f, { brainRoot: brain, today: '2026-06-15' });
+
+  assert.equal(result.changed, true);
+  const after = fs.readFileSync(f, 'utf-8');
+
+  // Fields added inside the block, not prepended as a second block.
+  assert.match(after, /^type: world-fact$/m);
+  // Exactly one opening + one closing fence (no orphan `---` stranded in body).
+  assert.equal((after.match(/^---$/mg) || []).length, 2);
+  // Body preserved.
+  assert.match(after, /Body text\./);
+  // Re-parseable.
+  const fmText = after.match(/^---\r?\n([\s\S]*?)\r?\n---/)[1];
+  assert.equal(schema.parseFmMeta(fmText).type, 'world-fact');
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});
+
+// --- churn-free flow re-emit ---
+
+test('validateAndUpgrade: unquoted flow-list re-emits unquoted [a, b, c] (no churn)', () => {
+  const brain = freshBrain();
+  const f = path.join(brain, 'Projects/impact3/Meetings/flow-churn.md');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '---\ntype: ai-l10\ntags: [meeting, impact3]\n---\nNotes.\n');
+
+  const result = schema.validateAndUpgrade(f, { brainRoot: brain, today: '2026-06-15' });
+
+  assert.equal(result.changed, true);
+  const after = fs.readFileSync(f, 'utf-8');
+
+  // Clean unquoted flow list with space after comma — no JSON-quoting churn.
+  assert.match(after, /^tags: \[meeting, impact3, ai-l10\]$/m);
+  // Sanity: must NOT have re-quoted the items.
+  assert.doesNotMatch(after, /tags: \["meeting"/);
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});

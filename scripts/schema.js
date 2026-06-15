@@ -269,6 +269,14 @@ function splitFrontmatter(text) {
   if (!text.startsWith('---\n') && !text.startsWith('---\r\n')) {
     return { frontmatter: '', body: text, hadFrontmatter: false };
   }
+  // Empty frontmatter block: `---\n---` (closing fence immediately after the
+  // opening one). The general regex below requires a content section, so it
+  // would miss this and callers would PREPEND a second block, stranding the
+  // original `---\n---` in the body. Recognise it explicitly with empty content.
+  const empty = text.match(/^---\r?\n---\r?\n?/);
+  if (empty) {
+    return { frontmatter: '', body: text.slice(empty[0].length), hadFrontmatter: true };
+  }
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!m) return { frontmatter: '', body: text, hadFrontmatter: false };
   return {
@@ -355,9 +363,74 @@ function parseFmMeta(fmText) {
 }
 
 /**
+ * Return the concatenated value portion(s) of a key's source line(s) in raw
+ * frontmatter, or null if the key is absent. For a block sequence this joins
+ * the inline portion with all `- item` continuation lines, so the fail-safe
+ * check sees the full source the rewriter would replace. Used to decide
+ * whether normalizeType may safely overwrite the field.
+ *
+ * @param {string} fmText - raw frontmatter (between the `---` fences)
+ * @param {string} key
+ * @returns {string|null}
+ */
+function getFieldSourceValue(fmText, key) {
+  const lines = fmText.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$/);
+    if (!m || m[1] !== key) continue;
+    let value = m[2];
+    if (m[2].trim() === '') {
+      let j = i + 1;
+      while (j < lines.length && /^\s+-\s+/.test(lines[j])) {
+        value += '\n' + lines[j];
+        j++;
+      }
+    }
+    return value;
+  }
+  return null;
+}
+
+/**
+ * Fail-safe check for the rewriter. Returns false when a frontmatter value
+ * portion (everything after `key:`) cannot be CONFIDENTLY parsed by the minimal
+ * parseFmMeta, because rewriting it would risk silent data loss:
+ *   - an inline `#` comment (a `#` that is NOT inside quotes) — parseFmMeta
+ *     does not strip comments, so the comment would be absorbed into the value
+ *     or, worse, a flow/scalar would be mis-split.
+ *   - a quoted segment containing a comma (e.g. `["a, b", c]`) — parseFmMeta
+ *     splits flow lists on every comma, so it would shred the quoted item.
+ * When unsafe, the caller leaves the field (and the file) untouched and warns.
+ *
+ * @param {string} valuePortion - the text after `key:` on the source line(s)
+ * @returns {boolean}
+ */
+function isSafelyParseableValue(valuePortion) {
+  const s = String(valuePortion);
+  let inQuote = null; // "'" or '"'
+  let quotedHadComma = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inQuote) {
+      if (ch === inQuote) inQuote = null;
+      else if (ch === ',') quotedHadComma = true;
+    } else if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === '#') {
+      // Inline comment outside quotes — unsafe.
+      return false;
+    }
+  }
+  if (quotedHadComma) return false;
+  return true;
+}
+
+/**
  * Render a list value as YAML, preserving the source style.
  *   - 'block' → multi-line `key:\n  - a\n  - b`
- *   - 'flow'  → inline `key: [a, b]`
+ *   - 'flow'  → inline `key: [a, b, c]` (space after comma, items unquoted
+ *               unless they NEED quoting). This avoids cosmetic churn on a
+ *               vault backfill where files use unquoted flow lists.
  * arrays: style controls block vs flow; scalars: style is ignored
  */
 function renderFmField(key, value, style) {
@@ -366,7 +439,11 @@ function renderFmField(key, value, style) {
       if (!value.length) return `${key}: []`;
       return `${key}:\n${value.map(item => `  - ${formatValue(item)}`).join('\n')}`;
     }
-    return `${key}: ${formatValue(value)}`; // flow (formatValue → JSON array)
+    // Flow: per-item quoting via formatValue, joined with ", " (not JSON's
+    // ","), so `[meeting, impact3, ai-l10]` stays clean and only items that
+    // require quoting (comma/colon/#/quote/leading-trailing space) get quoted.
+    if (!value.length) return `${key}: []`;
+    return `${key}: [${value.map(item => formatValue(item)).join(', ')}]`;
   }
   return `${key}: ${formatValue(value)}`;
 }
@@ -440,7 +517,10 @@ function applyMissingFrontmatterFields(text, defaults, today) {
   const addedFields = additions.map(a => a.split(':')[0]);
 
   if (hadFrontmatter) {
-    const newFm = `---\n${frontmatter}\n${additions.join('\n')}\n---\n`;
+    // Empty frontmatter block (`---\n---`) has no content lines; avoid a stray
+    // leading blank line by not prefixing `${frontmatter}\n`.
+    const inner = frontmatter ? `${frontmatter}\n${additions.join('\n')}` : additions.join('\n');
+    const newFm = `---\n${inner}\n---\n`;
     const newText = newFm + body;
     return { text: newText, addedFields };
   }
@@ -530,6 +610,19 @@ function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
     const parsedMeta = parseFmMeta(rawFm);
     const { meta: normalized, changes: normChanges } = normalizeType(parsedMeta, expected);
     if (normChanges.length > 0) {
+      // Fail-safe: if ANY field normalizeType would overwrite has a source line
+      // we can't confidently parse (inline `#` comment or a quoted comma), leave
+      // the whole file untouched and warn. Better a manual fix than corruption.
+      const unsafe = ['type', 'kind', 'tags'].some(k => {
+        const src = getFieldSourceValue(rawFm, k);
+        return src !== null && !isSafelyParseableValue(src);
+      });
+      if (unsafe) {
+        result.warnings.push(
+          `frontmatter not safely parseable (comment or quoted comma on a list line) — skipped auto-normalization; fix manually: ${filepath}`,
+        );
+        return result;
+      }
       // Build overrides for fields that normalizeType modified.
       const overrides = { type: normalized.type };
       if (normalized.kind !== parsedMeta.kind) overrides.kind = normalized.kind;
