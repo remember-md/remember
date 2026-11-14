@@ -109,26 +109,51 @@ function renderTopBeliefsSection(top, { bootstrap = false, beliefsCount = 0, thr
   return `${TOP_BELIEFS_HEADING}\n\n${items.join('\n')}\n`;
 }
 
+// A line the generator itself could have emitted. Anything else found inside the
+// Top Beliefs region is user content, and replacing it silently is data loss.
+function isGeneratedLine(line) {
+  const t = line.trim();
+  if (t === '') return true;
+  if (/^\d+\.\s+\[\[[^\]]+\]\]/.test(t)) return true;
+  if (/^_None yet —/.test(t)) return true;
+  return false;
+}
+
+function writeFileAtomic(filePath, content) {
+  const tmp = `${filePath}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, content, 'utf-8');
+  fs.renameSync(tmp, filePath);
+}
+
 function writeTopBeliefs(personaPath, top, opts = {}) {
   let text = fs.existsSync(personaPath) ? fs.readFileSync(personaPath, 'utf-8') : '';
   const newSection = renderTopBeliefsSection(top, opts);
+  const discarded = [];
 
   const headingRe = /^## Top Beliefs[ \t]*$/m;
   const match = text.match(headingRe);
   if (match) {
     const start = match.index;
-    const after = text.slice(start + match[0].length);
-    const nextHeadingMatch = after.match(/^## /m);
-    const end = nextHeadingMatch
-      ? start + match[0].length + nextHeadingMatch.index
-      : text.length;
+    const bodyStart = start + match[0].length;
+    const after = text.slice(bodyStart);
+    // Stop at the next heading of ANY level. The generated section never contains a
+    // heading, so everything from the next heading onward is user content — including
+    // `###` subsections nested under Top Beliefs. Matching only `^## ` here is what
+    // allowed the entire tail of Persona.md to be deleted whenever Top Beliefs
+    // happened to be the last h2 section in the file.
+    const nextHeadingMatch = after.match(/^#{1,6}[ \t]/m);
+    const end = nextHeadingMatch ? bodyStart + nextHeadingMatch.index : text.length;
+    for (const line of text.slice(bodyStart, end).split('\n')) {
+      if (!isGeneratedLine(line)) discarded.push(line);
+    }
     text = text.slice(0, start) + newSection + (nextHeadingMatch ? '\n' : '') + text.slice(end);
   } else {
     if (text && !text.endsWith('\n')) text += '\n';
     text += `\n${newSection}`;
   }
 
-  fs.writeFileSync(personaPath, text, 'utf-8');
+  writeFileAtomic(personaPath, text);
+  return { discarded };
 }
 
 function computeDeltas(currentLinks, top) {
@@ -152,12 +177,20 @@ function run({ brain = null, dryRun = false, configOverride = null, logPath = nu
 
   const willWrite = !dryRun && config.auto_promote && fs.existsSync(personaPath);
 
+  const warnings = [];
+
   if (willWrite) {
-    writeTopBeliefs(personaPath, top, {
+    const { discarded } = writeTopBeliefs(personaPath, top, {
       bootstrap,
       beliefsCount: beliefs.length,
       thresholds: effective,
     });
+    if (discarded.length) {
+      warnings.push(
+        `Persona.md "## Top Beliefs": replaced ${discarded.length} line(s) of non-generated content. ` +
+        `Move hand-written notes into their own heading. First discarded line: ${JSON.stringify(discarded[0])}`,
+      );
+    }
 
     const logOpts = logPath ? { logPath } : {};
     const tag = bootstrap ? ' [bootstrap]' : '';
@@ -186,6 +219,7 @@ function run({ brain = null, dryRun = false, configOverride = null, logPath = nu
     wrote: willWrite,
     bootstrap,
     effectiveThresholds: effective,
+    warnings,
   };
 }
 
@@ -197,6 +231,7 @@ module.exports = {
   readCurrentTopBeliefs,
   renderTopBeliefsSection,
   writeTopBeliefs,
+  isGeneratedLine,
   computeDeltas,
   effectiveThresholds,
   run,
@@ -215,5 +250,6 @@ if (require.main === module) {
   process.stdout.write(`Top: ${result.top.length}\n`);
   process.stdout.write(`Promoted: ${result.promoted.length}\n`);
   process.stdout.write(`Demoted: ${result.demoted.length}\n`);
+  for (const w of result.warnings) process.stdout.write(`WARNING: ${w}\n`);
   if (dryRun) process.stdout.write('(dry run — no changes written)\n');
 }

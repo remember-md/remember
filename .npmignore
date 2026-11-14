@@ -8,9 +8,9 @@ node_modules/
 *.log
 .DS_Store
 
-# Assets not needed in package
-assets/
-docs/
+# references/ is dead: nothing in skills/, README.md or index.js resolves
+# structure.md or workflows.md. assets/ and docs/ ARE shipped — they are listed in
+# package.json "files", which is the allowlist that governs the tarball.
 references/
 
 # Claude plugin metadata (not needed for npm)

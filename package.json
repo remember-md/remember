@@ -1,7 +1,7 @@
 {
   "name": "@remember-md/remember",
   "version": "2.6.0",
-  "description": "Portable knowledge base — one brain, every AI tool. Extract decisions, people, and insights from your AI sessions into organized local markdown.",
+  "description": "Portable knowledge base \u2014 one brain, every AI tool. Extract decisions, people, and insights from your AI sessions into organized local markdown.",
   "main": "index.js",
   "keywords": [
     "openclaw",
@@ -32,6 +32,9 @@
     "openclaw.plugin.json",
     "scripts/",
     "skills/",
+    "docs/",
+    "assets/",
+    "REMEMBER.md",
     "config.defaults.json",
     "README.md",
     "LICENSE"

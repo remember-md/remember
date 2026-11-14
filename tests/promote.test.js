@@ -6,6 +6,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+// Redirect state BEFORE requiring anything that resolves STATE_DIR at module load.
+// evolution-log.js computes its default log path once, at require time, from
+// XDG_STATE_HOME || ~/.local/state. A test that forgets to pass `logPath` would
+// otherwise append to the developer's real audit log.
+process.env.XDG_STATE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-state-'));
+
 const promote = require('../scripts/promote');
 const { TYPES, FRESHNESS, DEFAULT_THRESHOLDS, BOOTSTRAP_THRESHOLDS } = require('../scripts/schema');
 
@@ -297,6 +303,7 @@ test('run: bootstrap promotes a single-source 0.8 belief from the very first cap
 
   const result = promote.run({
     brain,
+    logPath: path.join(brain, 'evolution.log'),
     configOverride: { thresholds: DEFAULT_THRESHOLDS, auto_promote: true },
   });
 
@@ -360,6 +367,7 @@ test('run: empty placeholder shows current thresholds + count when nothing quali
 
   promote.run({
     brain,
+    logPath: path.join(brain, 'evolution.log'),
     configOverride: { thresholds: DEFAULT_THRESHOLDS, auto_promote: true },
   });
 
@@ -371,4 +379,112 @@ test('run: empty placeholder shows current thresholds + count when nothing quali
   assert.match(persona, /bootstrap mode/);
 
   fs.rmSync(brain, { recursive: true, force: true });
+});
+
+// --- B1 regression: writeTopBeliefs must not eat the tail of Persona.md ---------
+// Before the fix, the replaced region ended at the next `^## ` heading or, when
+// none existed, at EOF. Any `###` subsection or trailing prose under
+// `## Top Beliefs` was therefore deleted silently, with no backup. The bug was
+// armed by schema.js, which appends missing sections at the END of the file.
+
+test('writeTopBeliefs preserves an h3 subsection nested under Top Beliefs', () => {
+  const brain = freshBrain();
+  const personaPath = path.join(brain, 'Persona.md');
+  fs.writeFileSync(
+    personaPath,
+    '# Persona\n\n## Top Beliefs\n\n_None yet_\n\n### Manual notes\n\nKeep me.\n\nAnd me too.\n',
+    'utf-8',
+  );
+
+  promote.writeTopBeliefs(personaPath, [
+    { path: 'Notes/a.md', confidence: 0.9, sources_count: 6, freshness: FRESHNESS.STABLE },
+  ]);
+
+  const out = fs.readFileSync(personaPath, 'utf-8');
+  assert.match(out, /\[\[Notes\/a\.md\]\]/, 'new section written');
+  assert.match(out, /### Manual notes/, 'h3 subsection survived');
+  assert.match(out, /Keep me\./, 'subsection body survived');
+  assert.match(out, /And me too\./, 'trailing paragraph survived');
+});
+
+test('writeTopBeliefs preserves the tail when Top Beliefs is the last h2', () => {
+  const brain = freshBrain();
+  const personaPath = path.join(brain, 'Persona.md');
+  fs.writeFileSync(
+    personaPath,
+    '# Persona\n\n## Disposition\n\nterse\n\n## Top Beliefs\n\n_None yet_\n\n#### Footnote\n\nsurvives\n',
+    'utf-8',
+  );
+
+  promote.writeTopBeliefs(personaPath, []);
+
+  const out = fs.readFileSync(personaPath, 'utf-8');
+  assert.match(out, /## Disposition/, 'earlier section untouched');
+  assert.match(out, /#### Footnote/, 'h4 after Top Beliefs survived');
+  assert.match(out, /survives/, 'tail body survived');
+});
+
+test('writeTopBeliefs reports discarded non-generated content instead of losing it silently', () => {
+  const brain = freshBrain();
+  const personaPath = path.join(brain, 'Persona.md');
+  fs.writeFileSync(
+    personaPath,
+    '# Persona\n\n## Top Beliefs\n\n1. [[Notes/old.md]] — conf=0.90 sources=6 freshness=stable\n\nhand-written note with no heading\n',
+    'utf-8',
+  );
+
+  const { discarded } = promote.writeTopBeliefs(personaPath, []);
+
+  assert.equal(discarded.length, 1, 'exactly the unstructured line is flagged');
+  assert.match(discarded[0], /hand-written note/);
+});
+
+test('writeTopBeliefs does not flag its own generated output as discarded', () => {
+  const brain = freshBrain();
+  const personaPath = path.join(brain, 'Persona.md');
+  fs.writeFileSync(
+    personaPath,
+    '# Persona\n\n## Top Beliefs\n\n1. [[Notes/old.md]] — conf=0.90 sources=6 freshness=stable\n2. [[Notes/b.md]] — conf=0.88 sources=5 freshness=stable\n\n## Evidence Log\n\n- entry\n',
+    'utf-8',
+  );
+
+  const { discarded } = promote.writeTopBeliefs(personaPath, []);
+
+  assert.deepEqual(discarded, [], 'regenerating over generated content flags nothing');
+  const out = fs.readFileSync(personaPath, 'utf-8');
+  assert.match(out, /## Evidence Log/);
+  assert.match(out, /- entry/);
+});
+
+test('writeTopBeliefs leaves no temp file behind', () => {
+  const brain = freshBrain();
+  const personaPath = path.join(brain, 'Persona.md');
+  fs.writeFileSync(personaPath, '# Persona\n\n## Top Beliefs\n\n_None yet_\n', 'utf-8');
+
+  promote.writeTopBeliefs(personaPath, []);
+
+  const leftovers = fs.readdirSync(brain).filter(f => f.includes('.tmp-'));
+  assert.deepEqual(leftovers, [], 'atomic write cleaned up');
+});
+
+test('run() surfaces a warning when Persona content was replaced', () => {
+  const brain = freshBrain();
+  writeBelief(brain, 'pref-x', {
+    type: TYPES.BELIEF, confidence: 0.9, sources_count: 6, freshness: FRESHNESS.STABLE,
+  });
+  fs.writeFileSync(
+    path.join(brain, 'Persona.md'),
+    '# Persona\n\n## Top Beliefs\n\nsomething a human typed here\n',
+    'utf-8',
+  );
+
+  const result = promote.run({
+    brain,
+    logPath: path.join(brain, 'evolution.log'),
+    configOverride: { thresholds: DEFAULT_THRESHOLDS, auto_promote: true },
+  });
+
+  assert.equal(result.wrote, true);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /non-generated content/);
 });

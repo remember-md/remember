@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { loadVocabulary, normalizeAgainstVocabulary } = require('./vocabulary');
 
 const TYPES = Object.freeze({
   WORLD_FACT: 'world-fact',
@@ -632,6 +633,36 @@ function validateAndUpgrade(filepath, { brainRoot, today } = {}) {
       if (JSON.stringify(normalized.tags) !== JSON.stringify(parsedMeta.tags)) overrides.tags = normalized.tags;
       text = replaceFrontmatterFields(text, overrides);
       result.warnings.push(...normChanges);
+    }
+
+    // Step 1b: normalize type/tags against the AI-maintained vocabulary (soft gate).
+    // Absent/empty Meta/vocabulary.md → no-op (existing behavior is byte-identical).
+    const vocab = loadVocabulary(brainRoot);
+    if (vocab.types.size || vocab.tags.size || vocab.aliases.size) {
+      const fmNow = splitFrontmatter(text).frontmatter;
+      const metaNow = parseFmMeta(fmNow);
+      const { meta: vMeta, changes: vChanges, unknownTypes, unknownTags } =
+        normalizeAgainstVocabulary(metaNow, vocab);
+      if (vChanges.length) {
+        // Same fail-safe as Step 1: never rewrite frontmatter we can't safely parse.
+        const unsafe = ['type', 'tags'].some((k) => {
+          const src = getFieldSourceValue(fmNow, k);
+          return src !== null && !isSafelyParseableValue(src);
+        });
+        if (unsafe) {
+          result.warnings.push(`frontmatter not safely parseable — skipped vocabulary normalization: ${filepath}`);
+        } else {
+          const overrides = {};
+          if (vMeta.type !== metaNow.type) overrides.type = vMeta.type;
+          if (JSON.stringify(vMeta.tags) !== JSON.stringify(metaNow.tags)) overrides.tags = vMeta.tags;
+          if (Object.keys(overrides).length) {
+            text = replaceFrontmatterFields(text, overrides);
+            result.warnings.push(...vChanges);
+          }
+        }
+      }
+      for (const t of unknownTypes) result.warnings.push(`type "${t}" not in Meta/vocabulary.md — will be proposed at next consolidation`);
+      for (const t of unknownTags) result.warnings.push(`tag "${t}" not in Meta/vocabulary.md — will be proposed at next consolidation`);
     }
 
     // Step 2: add any still-missing defaults (kind, freshness, sources_count, etc.).

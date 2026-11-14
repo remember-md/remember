@@ -425,3 +425,36 @@ test('validateAndUpgrade: unquoted flow-list re-emits unquoted [a, b, c] (no chu
 
   fs.rmSync(brain, { recursive: true, force: true });
 });
+
+// --- Step 1b: vocabulary normalization on write ---
+
+test('validateAndUpgrade: canonicalizes a tag alias when vocabulary present', () => {
+  const brain = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-vw-'));
+  fs.mkdirSync(path.join(brain, 'Notes'), { recursive: true });
+  fs.mkdirSync(path.join(brain, 'Meta'), { recursive: true });
+  fs.writeFileSync(path.join(brain, 'Meta', 'vocabulary.md'),
+    '## Types\n- world-fact\n\n## Tags\n- relates-to\n\n## Aliases\n- related_to → relates-to\n');
+  const file = path.join(brain, 'Notes', 'x.md');
+  fs.writeFileSync(file, '---\ntype: world-fact\ntags: [related_to]\nfreshness: stable\nsources_count: 1\n---\n# X\n');
+
+  const res = schema.validateAndUpgrade(file, { brainRoot: brain, today: '2026-06-23' });
+  const after = fs.readFileSync(file, 'utf-8');
+  assert.match(after, /relates-to/);
+  assert.doesNotMatch(after, /related_to/);
+  assert.ok(res.warnings.some((w) => /normalized tags/.test(w)));
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});
+
+test('validateAndUpgrade: no vocabulary file → frontmatter unchanged', () => {
+  const brain = fs.mkdtempSync(path.join(os.tmpdir(), 'remember-vw-'));
+  fs.mkdirSync(path.join(brain, 'Notes'), { recursive: true });
+  const file = path.join(brain, 'Notes', 'y.md');
+  const original = '---\ntype: world-fact\ntags: [related_to]\nfreshness: stable\nsources_count: 1\n---\n# Y\n';
+  fs.writeFileSync(file, original);
+
+  schema.validateAndUpgrade(file, { brainRoot: brain, today: '2026-06-23' });
+  assert.equal(fs.readFileSync(file, 'utf-8'), original); // byte-identical
+
+  fs.rmSync(brain, { recursive: true, force: true });
+});
